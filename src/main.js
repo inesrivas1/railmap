@@ -3,6 +3,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './style.css'
 import { geoDistance, trackDistance } from './route.js'
+import { buildTree, trackClusters, clusterFeature } from './clusters.js'
 
 const STATION_RADIUS_MIN = 5;
 const STATION_RADIUS_MAX = 7;
@@ -34,6 +35,11 @@ map.on('load', async () => {
   const response = await fetch(`${import.meta.env.BASE_URL}data/graph-stations.geojson`);
   const stationsGeojson = await response.json();
 
+  const distancesResponse = await fetch(`${import.meta.env.BASE_URL}data/track-distances.json`);
+  const distances = await distancesResponse.json();
+
+  let mode = 'geo';
+
 
   // ------------------------------------------------------------------------------------
   // ------------------------------------------------------------------------------------
@@ -50,6 +56,8 @@ map.on('load', async () => {
     clusterRadius: 14,
     clusterMaxZoom: 11,
   });
+
+  const stationsSource = map.getSource('graph-stations');
 
   map.addSource('graph-edges', {
     type: 'geojson',
@@ -174,8 +182,11 @@ map.on('load', async () => {
     const features = map.queryRenderedFeatures(e.point, {
       layers: ['clusters']
     });
-    const clusterId = features[0].properties.cluster_id;
-    const zoom = await map.getSource('graph-stations').getClusterExpansionZoom(clusterId);
+    let zoom = Math.floor(map.getZoom()) + 1;
+    if (mode === 'geo') {
+      const clusterId = features[0].properties.cluster_id;
+      zoom = await stationsSource.getClusterExpansionZoom(clusterId);
+    }
     map.easeTo({
       center: features[0].geometry.coordinates,
       zoom
@@ -229,9 +240,6 @@ map.on('load', async () => {
   //                                     DISTANCE DISPLAY
   // ------------------------------------------------------------------------------------
   // ------------------------------------------------------------------------------------
-
-  const distancesResponse = await fetch(`${import.meta.env.BASE_URL}data/track-distances.json`);
-  const distances = await distancesResponse.json();
 
   const positions = {};
   for (const feature of stationsGeojson.features) {
@@ -289,18 +297,55 @@ map.on('load', async () => {
 
   // ------------------------------------------------------------------------------------
   // ------------------------------------------------------------------------------------
+  //                                     TRACK CLUSTERS
+  // ------------------------------------------------------------------------------------
+  // ------------------------------------------------------------------------------------
+  const tree = buildTree(stationsGeojson);
+
+  function showTrackClusters() {
+    const zoom = Math.floor(map.getZoom());
+
+    // no clustering after zoom level 11
+    if (zoom > 11) {
+      stationsSource.setData(stationsGeojson);
+      return;
+    }
+
+    const features = [];
+    for (const cluster of trackClusters(stationsGeojson, distances, tree, zoom)) {
+      if (cluster.length === 1) {
+        features.push(cluster[0]);
+      } else {
+        features.push(clusterFeature(cluster));
+      }
+    }
+    stationsSource.setData({ type: 'FeatureCollection', features: features });
+  }
+
+  // redo clusters when zoom changes
+  map.on('zoomend', () => {
+    if (mode === 'track') {
+      showTrackClusters();
+    }
+  });
+
+
+  // ------------------------------------------------------------------------------------
+  // ------------------------------------------------------------------------------------
   //                                     BUTTONS
   // ------------------------------------------------------------------------------------
   // ------------------------------------------------------------------------------------
 
   document.getElementById('geo-button').addEventListener('click', async () => {
-    await map.getSource('graph-stations').setClusterOptions({ cluster: true });
-    map.getSource('graph-stations').setData(stationsGeojson);
+    mode = 'geo';
+    await stationsSource.setClusterOptions({ cluster: true });
+    stationsSource.setData(stationsGeojson);
   });
 
   document.getElementById('track-button').addEventListener('click', async () => {
-    await map.getSource('graph-stations').setClusterOptions({ cluster: false });
-    map.getSource('graph-stations').setData(stationsGeojson);
+    mode = 'track';
+    await stationsSource.setClusterOptions({ cluster: false });
+    showTrackClusters();
   });
 
 

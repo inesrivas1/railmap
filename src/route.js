@@ -19,6 +19,28 @@ function closestUnvisited(best, visited) {
     return closest;
 }
 
+export function stationsWithin(distances, start, maxDistance) {
+    const best = {};
+    const visited = {};
+    best[start] = 0;
+
+    let current = start;
+    while (current !== null) {
+        visited[current] = true;
+
+        for (const next in distances[current]) {
+            const candidate = best[current] + distances[current][next];
+            if (candidate <= maxDistance && (best[next] === undefined || candidate < best[next])) {
+                best[next] = candidate;
+            }
+        }
+
+        current = closestUnvisited(best, visited);
+    }
+
+    return best;
+}
+
 export function trackDistance(distances, a, b) {
     const best = {};
     const visited = {};
